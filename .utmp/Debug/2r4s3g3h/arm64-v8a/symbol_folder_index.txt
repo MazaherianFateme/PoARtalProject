@@ -1,0 +1,1 @@
+C:\Users\FMN\PoARtal01\Library\Bee\Android\Prj\IL2CPP\Gradle\unityLibrary\build\intermediates\cxx\Debug\2r4s3g3h\obj\arm64-v8a
