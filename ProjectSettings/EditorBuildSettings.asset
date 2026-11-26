@@ -8,9 +8,12 @@ EditorBuildSettings:
   - enabled: 0
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/PoARtal_Level1.unity
     guid: 5b9e3182bdbcd314eb89671a5b270afd
+  - enabled: 1
+    path: Assets/PoARtal_Level1_GeometryTest.unity
+    guid: 7b49ec7475dc6314f9a689125de9d002
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 07899f01ccfec764fb5a0a46fc199c25, type: 2}

@@ -12,6 +12,9 @@ public class DynamicPassthroughLayer : LayerBase
     private bool supported;
     private bool meshCreated;
 
+    public bool IsMeshCreated => meshCreated;
+
+
     private void Awake()
     {
         base.Awake();
@@ -63,38 +66,55 @@ public class DynamicPassthroughLayer : LayerBase
             OnEndCameraRendering;
     }
 
+
     private void Update()
     {
-        if (!supported || vertices == null)
-            return;
-
-        if (!meshCreated)
+        if (!supported || vertices == null || triangles == null)
         {
-            GeometryInstanceTransform geometryTransform =
-                new GeometryInstanceTransform();
-
-            UpdateCoords();
-
-            GetCurrentTransform(
-                ref geometryTransform
-            );
-
-            meshCreated =
-                PassthroughFeature.CreateTriangleMesh(
-                    meshId,
-                    vertices,
-                    triangles,
-                    geometryTransform
-                );
-
-            if (meshCreated)
+            if (Time.frameCount % 120 == 0)
             {
-                Debug.Log(
-                    "DYNAMIC PORTAL | Mesh created!"
+                Debug.LogWarning(
+                    "PORTAL DEBUG | Not ready. Supported: " +
+                    supported +
+                    " | Vertices: " + (vertices?.Length ?? 0) +
+                    " | Triangles: " + (triangles?.Length ?? 0)
                 );
             }
+
+            return;
+        }
+
+        if (meshCreated)
+            return;
+
+        GeometryInstanceTransform geometryTransform =
+            new GeometryInstanceTransform();
+
+        UpdateCoords();
+        GetCurrentTransform(ref geometryTransform);
+
+        meshCreated = PassthroughFeature.CreateTriangleMesh(
+            meshId,
+            vertices,
+            triangles,
+            geometryTransform
+        );
+
+        // Log periodically rather than flooding Android Logcat.
+        if (meshCreated || Time.frameCount % 120 == 0)
+        {
+            Debug.Log(
+                "PORTAL DEBUG | Mesh ID: " + meshId +
+                " | Created: " + meshCreated +
+                " | Vertices: " + vertices.Length +
+                " | Triangles: " + triangles.Length +
+                " | Position: " + transform.position +
+                " | Rotation: " + transform.eulerAngles +
+                " | Scale: " + transform.lossyScale
+            );
         }
     }
+
 
     private void OnEndCameraRendering(
         ScriptableRenderContext context,
