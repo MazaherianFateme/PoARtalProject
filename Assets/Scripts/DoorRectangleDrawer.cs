@@ -1,8 +1,5 @@
-
 using UnityEngine;
 using UnityEngine.XR;
-
-using InputDevice = UnityEngine.XR.InputDevice;
 
 public class DoorRectangleDrawer : MonoBehaviour
 {
@@ -12,81 +9,89 @@ public class DoorRectangleDrawer : MonoBehaviour
     public GameObject rectanglePreview;
 
     [Header("Drawing Settings")]
-    public float drawingDistance = 2f;
+    public LayerMask drawableWallLayer;
     public float minSize = 0.05f;
     public float triggerThreshold = 0.7f;
+    public float maxRayDistance = 10f;
+    public float surfaceOffset = 0.005f;
+
+    [Header("Runtime Status")]
+    public bool isDrawing;
+    public bool validRectangle;
+    public Transform selectedWall;
+    public float rectangleWidth;
+    public float rectangleHeight;
+
+    private bool wasPressed;
 
     private Plane drawingPlane;
-    private Vector3 firstCorner;
-    private Quaternion planeRotation;
+    private Vector3 surfaceCenter;
+    private Vector3 surfaceNormal;
+    private Vector3 surfaceRight;
+    private Vector3 surfaceUp;
 
-    private bool isDrawing = false;
-    private bool wasPressed = false;
-    private bool validRectangle = false;
+    private float wallWidth;
+    private float wallHeight;
+
+    private Vector2 firstCorner;
+    private Vector2 secondCorner;
 
     public bool HasRectangle =>
         validRectangle && !isDrawing;
 
-    public float maxRayDistance = 5f;
+    public Transform SelectedWall => selectedWall;
+
+    public Vector2 RectangleMin =>
+        Vector2.Min(firstCorner, secondCorner);
+
+    public Vector2 RectangleMax =>
+        Vector2.Max(firstCorner, secondCorner);
+
+    public Vector3 SurfaceCenter => surfaceCenter;
+    public Vector3 SurfaceNormal => surfaceNormal;
+    public Vector3 SurfaceRight => surfaceRight;
 
     private void Update()
     {
-        if (controllerRay == null ||
-            headCamera == null ||
-            rectanglePreview == null)
-        {
-            return;
-        }
-
-        // Get the real PICO right controller.
-        InputDevice rightController =
+        InputDevice controller =
             InputDevices.GetDeviceAtXRNode(
-                XRNode.RightHand
-            );
+                XRNode.RightHand);
 
-        if (!rightController.isValid)
+        if (!controller.isValid)
         {
             if (isDrawing)
-                FinishDrawing();
+                ClearSelection();
 
             wasPressed = false;
             return;
         }
 
         bool pressed = false;
-        float triggerValue = 0f;
 
-        if (rightController.TryGetFeatureValue(
+        if (controller.TryGetFeatureValue(
             CommonUsages.trigger,
-            out triggerValue))
+            out float triggerValue))
         {
-            pressed = triggerValue > triggerThreshold;
+            pressed =
+                triggerValue >= triggerThreshold;
         }
         else
         {
-            rightController.TryGetFeatureValue(
+            controller.TryGetFeatureValue(
                 CommonUsages.triggerButton,
-                out pressed
-            );
+                out pressed);
         }
 
-        // Trigger just pressed.
         if (pressed && !wasPressed)
         {
-            Debug.Log("DRAW | Trigger PRESSED");
             BeginDrawing();
         }
-
-        // Trigger held.
-        if (pressed && isDrawing)
+        else if (pressed && isDrawing)
         {
             UpdateDrawing();
         }
-
-        // Trigger released.
-        if (!pressed && wasPressed)
+        else if (!pressed && wasPressed && isDrawing)
         {
-            Debug.Log("DRAW | Trigger RELEASED");
             FinishDrawing();
         }
 
@@ -95,160 +100,240 @@ public class DoorRectangleDrawer : MonoBehaviour
 
     private void BeginDrawing()
     {
-        // Horizontal direction of the user's head.
-        Vector3 normal = headCamera.forward;
-        normal.y = 0f;
-
-        if (normal.sqrMagnitude < 0.001f)
+        if (controllerRay == null ||
+            headCamera == null ||
+            rectanglePreview == null)
         {
-            Debug.LogWarning(
-                "DRAW | Invalid head direction"
-            );
+            Debug.LogError(
+                "DRAW | Missing references");
+
             return;
         }
 
-        normal.Normalize();
+        Ray ray = new Ray(
+            controllerRay.position,
+            controllerRay.forward);
 
-        // First point is directly on controller ray.
-        firstCorner =
-            controllerRay.position +
-            controllerRay.forward.normalized *
-            drawingDistance;
+        if (!Physics.Raycast(
+            ray,
+            out RaycastHit hit,
+            maxRayDistance,
+            drawableWallLayer,
+            QueryTriggerInteraction.Ignore))
+        {
+            Debug.Log("DRAW | No wall selected");
+            return;
+        }
 
-        // Drawing plane passes through first corner.
-        drawingPlane = new Plane(
+        BoxCollider wallCollider =
+            hit.collider as BoxCollider;
+
+        if (wallCollider == null)
+            return;
+
+        Vector3 normal = hit.normal.normalized;
+
+        // Ignore top and bottom faces
+        if (Mathf.Abs(Vector3.Dot(
+            normal, Vector3.up)) > 0.1f)
+        {
+            return;
+        }
+
+        Transform wall = wallCollider.transform;
+
+        Vector3 size = wallCollider.size;
+        Vector3 scale = wall.lossyScale;
+
+        float sizeX = Mathf.Abs(size.x * scale.x);
+        float sizeY = Mathf.Abs(size.y * scale.y);
+        float sizeZ = Mathf.Abs(size.z * scale.z);
+
+        bool thinAlongX = sizeX < sizeZ;
+
+        Vector3 expectedNormal = thinAlongX
+            ? wall.right
+            : wall.forward;
+
+        // Ignore narrow side faces
+        if (Mathf.Abs(Vector3.Dot(
+            normal, expectedNormal)) < 0.95f)
+        {
+            return;
+        }
+
+        // Only accept the face toward the user
+        if (Vector3.Dot(
             normal,
-            firstCorner
-        );
+            headCamera.position - hit.point) <= 0f)
+        {
+            return;
+        }
 
-        // Quad faces the user.
-        planeRotation =
-            Quaternion.LookRotation(-normal);
+        ClearSelection();
+
+        selectedWall = wall;
+
+        surfaceNormal = normal;
+        surfaceUp = Vector3.up;
+
+        surfaceRight = Vector3.Cross(
+            surfaceUp,
+            surfaceNormal).normalized;
+
+        wallWidth = thinAlongX ? sizeZ : sizeX;
+        wallHeight = sizeY;
+
+        Vector3 wallCenter =
+            wall.TransformPoint(wallCollider.center);
+
+        surfaceCenter = wallCenter +
+            surfaceNormal * Vector3.Dot(
+                hit.point - wallCenter,
+                surfaceNormal);
+
+        drawingPlane = new Plane(
+            surfaceNormal,
+            surfaceCenter);
+
+        firstCorner = ClampToWall(
+            WorldToSurface(hit.point));
+
+        secondCorner = firstCorner;
 
         isDrawing = true;
         validRectangle = false;
 
-        // Make the preview visible immediately.
-        Transform preview = rectanglePreview.transform;
-
-        preview.position = firstCorner;
-        preview.rotation = planeRotation;
-        preview.localScale = new Vector3(
-            0.02f,
-            0.02f,
-            1f
-        );
-
         rectanglePreview.SetActive(true);
 
+        UpdatePreview();
+
         Debug.Log(
-            "DRAW | Started at: " + firstCorner
-        );
+            "DRAW | Selected wall: " +
+            selectedWall.name);
     }
 
     private void UpdateDrawing()
     {
-        if (!GetRayPoint(out Vector3 secondCorner))
-        {
-            if (Time.frameCount % 60 == 0)
-            {
-                Debug.LogWarning(
-                    "DRAW | Ray not intersecting plane"
-                );
-            }
+        Ray ray = new Ray(
+            controllerRay.position,
+            controllerRay.forward);
 
+        if (!drawingPlane.Raycast(
+            ray, out float distance))
+        {
             return;
         }
 
-        // Convert movement into plane-local coordinates.
-        Vector3 offset =
-            Quaternion.Inverse(planeRotation) *
-            (secondCorner - firstCorner);
+        if (distance <= 0f ||
+            distance > maxRayDistance)
+        {
+            return;
+        }
 
-        float width = Mathf.Abs(offset.x);
-        float height = Mathf.Abs(offset.y);
+        Vector3 point = ray.GetPoint(distance);
 
-        // Keep the preview visible while dragging.
-        float displayWidth = Mathf.Max(width, 0.02f);
-        float displayHeight = Mathf.Max(height, 0.02f);
+        secondCorner = ClampToWall(
+            WorldToSurface(point));
 
-        Vector3 localCenter = new Vector3(
-            offset.x * 0.5f,
-            offset.y * 0.5f,
-            0f
-        );
+        UpdatePreview();
+    }
 
-        Transform preview = rectanglePreview.transform;
+    private Vector2 WorldToSurface(Vector3 point)
+    {
+        Vector3 offset = point - surfaceCenter;
 
-        preview.position =
-            firstCorner +
-            planeRotation * localCenter;
+        return new Vector2(
+            Vector3.Dot(offset, surfaceRight),
+            Vector3.Dot(offset, surfaceUp));
+    }
 
-        preview.rotation = planeRotation;
+    private Vector2 ClampToWall(Vector2 point)
+    {
+        return new Vector2(
+            Mathf.Clamp(
+                point.x,
+                -wallWidth / 2f,
+                wallWidth / 2f),
 
-        preview.localScale = new Vector3(
-            displayWidth,
-            displayHeight,
-            1f
-        );
+            Mathf.Clamp(
+                point.y,
+                -wallHeight / 2f,
+                wallHeight / 2f));
+    }
+
+    private void UpdatePreview()
+    {
+        Vector2 min = RectangleMin;
+        Vector2 max = RectangleMax;
+
+        rectangleWidth = max.x - min.x;
+        rectangleHeight = max.y - min.y;
+
+        Vector2 center = (min + max) / 2f;
+
+        Vector3 worldCenter =
+            surfaceCenter +
+            surfaceRight * center.x +
+            surfaceUp * center.y +
+            surfaceNormal * surfaceOffset;
+
+        rectanglePreview.transform.position =
+            worldCenter;
+
+        rectanglePreview.transform.rotation =
+            Quaternion.LookRotation(
+                surfaceNormal,
+                surfaceUp);
+
+        rectanglePreview.transform.localScale =
+            new Vector3(
+                Mathf.Max(rectangleWidth, 0.002f),
+                Mathf.Max(rectangleHeight, 0.002f),
+                1f);
 
         validRectangle =
-            width >= minSize &&
-            height >= minSize;
-
-        if (Time.frameCount % 60 == 0)
-        {
-            Debug.Log(
-                "DRAW | Width: " +
-                width.ToString("F2") +
-                " Height: " +
-                height.ToString("F2")
-            );
-        }
+            rectangleWidth >= minSize &&
+            rectangleHeight >= minSize;
     }
 
     private void FinishDrawing()
     {
-        if (!isDrawing)
-            return;
-
         isDrawing = false;
 
-        if (validRectangle)
+        if (!validRectangle)
         {
-            Debug.Log(
-                "DRAW | Rectangle completed. Size: " +
-                rectanglePreview.transform.localScale
-            );
+            ClearSelection();
+            return;
         }
-        else
-        {
-            rectanglePreview.SetActive(false);
 
-            Debug.LogWarning(
-                "DRAW | Rectangle too small or invalid"
-            );
-        }
+        Debug.Log(
+            $"DRAW | Rectangle ready on " +
+            $"{selectedWall.name}: " +
+            $"{rectangleWidth:F2} x " +
+            $"{rectangleHeight:F2} m");
     }
 
-
-    private bool GetRayPoint(out Vector3 point)
+    public void ClearSelection()
     {
-        Ray ray = new Ray(
-            controllerRay.position,
-            controllerRay.forward
-        );
+        isDrawing = false;
+        validRectangle = false;
 
-        if (drawingPlane.Raycast(ray, out float distance)
-            && distance > 0f
-            && distance <= maxRayDistance)
-        {
-            point = ray.GetPoint(distance);
-            return true;
-        }
+        selectedWall = null;
 
-        point = Vector3.zero;
-        return false;
+        rectangleWidth = 0f;
+        rectangleHeight = 0f;
+
+        firstCorner = Vector2.zero;
+        secondCorner = Vector2.zero;
+
+        if (rectanglePreview != null)
+            rectanglePreview.SetActive(false);
     }
 
+    private void OnDisable()
+    {
+        ClearSelection();
+        wasPressed = false;
+    }
 }

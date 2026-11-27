@@ -1,4 +1,3 @@
-
 using UnityEngine;
 
 public class RuntimeWallOpening : MonoBehaviour
@@ -9,143 +8,185 @@ public class RuntimeWallOpening : MonoBehaviour
     public Transform wallTop;
     public Transform wallBottom;
 
+    [Header("Runtime Status")]
+    public Transform originalWall;
+    public bool openingGenerated;
+
     public bool GenerateOpening(
-        Transform rectangle,
-        RuntimeRoomBuilder room)
+        DoorRectangleDrawer drawer)
     {
-        if (rectangle == null ||
-            room == null ||
+        if (drawer == null ||
+            !drawer.HasRectangle ||
+            drawer.SelectedWall == null ||
             wallLeft == null ||
             wallRight == null ||
             wallTop == null ||
             wallBottom == null)
         {
-            Debug.LogError("OPENING | Missing references");
+            Debug.LogWarning(
+                "OPENING | Invalid selection or references");
+
             return false;
         }
 
-        float width =
-            Mathf.Abs(rectangle.lossyScale.x);
+        Transform selectedWall = drawer.SelectedWall;
 
-        float height =
-            Mathf.Abs(rectangle.lossyScale.y);
+        BoxCollider box =
+            selectedWall.GetComponent<BoxCollider>();
 
-        float roomWidth = room.roomWidth;
-        float roomHeight = room.roomHeight;
-        float thickness = room.wallThickness;
+        if (box == null)
+            return false;
 
-        float floorY = room.transform.position.y;
+        Vector3 scale = selectedWall.lossyScale;
 
-        float doorBottom =
-            rectangle.position.y - height / 2f - floorY;
+        float sizeX = Mathf.Abs(
+            box.size.x * scale.x);
 
-        float doorTop =
-            rectangle.position.y + height / 2f - floorY;
+        float sizeY = Mathf.Abs(
+            box.size.y * scale.y);
 
-        if (width < 0.05f ||
-            height < 0.05f ||
-            width >= roomWidth ||
-            doorBottom < -0.01f ||
-            doorTop > roomHeight)
+        float sizeZ = Mathf.Abs(
+            box.size.z * scale.z);
+
+        float width = Mathf.Max(sizeX, sizeZ);
+        float height = sizeY;
+        float thickness = Mathf.Min(sizeX, sizeZ);
+
+        Vector2 min = drawer.RectangleMin;
+        Vector2 max = drawer.RectangleMax;
+
+        float openingWidth = max.x - min.x;
+        float openingHeight = max.y - min.y;
+
+        if (openingWidth < 0.05f ||
+            openingHeight < 0.05f)
+        {
+            return false;
+        }
+
+        if (min.x < -width / 2f - 0.001f ||
+            max.x > width / 2f + 0.001f ||
+            min.y < -height / 2f - 0.001f ||
+            max.y > height / 2f + 0.001f)
         {
             Debug.LogWarning(
-                "OPENING | Invalid opening dimensions"
-            );
+                "OPENING | Rectangle outside wall");
 
             return false;
         }
 
-        doorBottom = Mathf.Max(0f, doorBottom);
+        ResetOpening();
 
-        transform.localPosition = Vector3.zero;
-        transform.localRotation = Quaternion.identity;
+        originalWall = selectedWall;
+
+        Vector3 wallCenter =
+            box.transform.TransformPoint(box.center);
+
+        transform.SetPositionAndRotation(
+            wallCenter,
+            Quaternion.LookRotation(
+                drawer.SurfaceNormal,
+                Vector3.up));
+
         transform.localScale = Vector3.one;
 
-        float sideWidth =
-            (roomWidth - width) / 2f;
+        float leftWidth = min.x + width / 2f;
+        float rightWidth = width / 2f - max.x;
 
-        float topHeight =
-            roomHeight - doorTop;
+        float topHeight = height / 2f - max.y;
+        float bottomHeight = min.y + height / 2f;
 
-        float bottomHeight =
-            doorBottom;
+        float openingCenterX =
+            (min.x + max.x) / 2f;
 
-        SetWallPart(
+        SetPart(
             wallLeft,
             new Vector3(
-                -(width + sideWidth) / 2f,
-                roomHeight / 2f,
-                0f
-            ),
+                -width / 2f + leftWidth / 2f,
+                0f,
+                0f),
             new Vector3(
-                sideWidth,
-                roomHeight,
-                thickness
-            )
-        );
+                leftWidth,
+                height,
+                thickness));
 
-        SetWallPart(
+        SetPart(
             wallRight,
             new Vector3(
-                (width + sideWidth) / 2f,
-                roomHeight / 2f,
-                0f
-            ),
+                width / 2f - rightWidth / 2f,
+                0f,
+                0f),
             new Vector3(
-                sideWidth,
-                roomHeight,
-                thickness
-            )
-        );
+                rightWidth,
+                height,
+                thickness));
 
-        SetWallPart(
+        SetPart(
             wallTop,
             new Vector3(
-                0f,
-                doorTop + topHeight / 2f,
-                0f
-            ),
+                openingCenterX,
+                max.y + topHeight / 2f,
+                0f),
             new Vector3(
-                width,
+                openingWidth,
                 topHeight,
-                thickness
-            )
-        );
+                thickness));
 
-        SetWallPart(
+        SetPart(
             wallBottom,
             new Vector3(
-                0f,
-                bottomHeight / 2f,
-                0f
-            ),
+                openingCenterX,
+                min.y - bottomHeight / 2f,
+                0f),
             new Vector3(
-                width,
+                openingWidth,
                 bottomHeight,
-                thickness
-            )
-        );
+                thickness));
+
+        originalWall.gameObject.SetActive(false);
+
+        gameObject.SetActive(true);
+
+        openingGenerated = true;
 
         Debug.Log(
-            $"OPENING | Generated: {width:F2} x {height:F2} m"
-        );
+            $"OPENING | Generated on " +
+            $"{originalWall.name}: " +
+            $"{openingWidth:F2} x " +
+            $"{openingHeight:F2} m");
 
         return true;
     }
 
-    private void SetWallPart(
+    private void SetPart(
         Transform part,
         Vector3 position,
         Vector3 scale)
     {
         part.localPosition = position;
         part.localRotation = Quaternion.identity;
-        part.localScale = scale;
+
+        part.localScale = new Vector3(
+            Mathf.Max(0f, scale.x),
+            Mathf.Max(0f, scale.y),
+            Mathf.Max(0f, scale.z));
 
         part.gameObject.SetActive(
             scale.x > 0.0001f &&
             scale.y > 0.0001f &&
-            scale.z > 0.0001f
-        );
+            scale.z > 0.0001f);
+    }
+
+    public void ResetOpening()
+    {
+        if (originalWall != null)
+        {
+            originalWall.gameObject.SetActive(true);
+        }
+
+        originalWall = null;
+        openingGenerated = false;
+
+        gameObject.SetActive(false);
     }
 }
